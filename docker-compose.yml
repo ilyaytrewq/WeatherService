@@ -42,7 +42,7 @@ services:
 
   weather_service:
     build:
-      context: .
+      context: ./weather_service
     ports:
       - '8080:8080'
     depends_on:

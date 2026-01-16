@@ -1,6 +1,6 @@
 module github.com/ilyaytrewq/WeatherServiceAPI/tree/master/smtp_service
 
-go 1.22.2
+go 1.25.4
 
 require (
 	github.com/rabbitmq/amqp091-go v1.4.0
