@@ -11,7 +11,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/ilyaytrewq/WeatherServiceAPI/internal/pkg"
 	"github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 )

@@ -1,23 +1,24 @@
-package weatherservice
+package open_weather
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
-	"os"
 	"strings"
+	"time"
+
+	"github.com/pkg/errors"
+	"github.com/rs/zerolog/log"
+
+	"github.com/ilyaytrewq/WeatherServiceAPI/internal/config"
+	"github.com/ilyaytrewq/WeatherServiceAPI/internal/weatherserviceapi"
 )
 
 const (
 	apiWeatherURL     = "https://pro.openweathermap.org/data/2.5/weather"
 	apiCoordinatesURL = "http://api.openweathermap.org/geo/1.0/direct"
-)
-
-var (
-	apiKey = os.Getenv("API_WEATHER_KEY")
 )
 
 type weatherAPIResp struct {
@@ -52,59 +53,75 @@ type forecastAPIResp struct {
 }
 
 type listForecastAPIResp struct {
-	Cnt  int `json:"cnt"`
+	Cnt  int               `json:"cnt"`
 	List []forecastAPIResp `json:"list"`
 	City struct {
 		Name string `json:"name"`
 	}
 }
 
-func getCoordinates(cityName string) (CityType, error) {
-	url := fmt.Sprintf("%s?q=%s&limit=1&appid=%s", apiCoordinatesURL, cityName, apiKey)
-	log.Printf("getCoordinates: URL=%s", strings.Replace(url, apiKey, "***", 1))
+type OpenWeatherClient struct {
+	apiKey            string
+	coordinatesApiURL string
+	weatherApiURL     string
+	client            *http.Client
+}
 
-	resp, err := http.Get(url)
-	if err != nil {
-		log.Printf("getCoordinates: request error: %v", err)
-		return CityType{}, fmt.Errorf("getCoordinates: request error: %w", err)
+func NewOpenWeatherClient(config config.OpenWeatherConfig) *OpenWeatherClient {
+	return &OpenWeatherClient{
+		apiKey:            config.ApiKey,
+		coordinatesApiURL: config.CoordinatesApiURL,
+		weatherApiURL:     config.WeatherApiURL,
+		client: &http.Client{
+			Timeout: time.Second * 10,
+		},
 	}
-	defer resp.Body.Close()
+}
 
-	log.Printf("getCoordinates: status=%s", resp.Status)
+func (cl *OpenWeatherClient) getCoordinates(ctx context.Context, cityName string) (weatherserviceapi.CityType, error) {
+	reqUrl := cl.coordinatesApiURL
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqUrl, nil)
+	if err != nil {
+		return weatherserviceapi.CityType{}, errors.Wrap(err, "failed to create NewRequestWithContext")
+	}
+
+	q := req.URL.Query()
+	q.Add("q", cityName)
+	q.Add("limit", "1")
+	q.Add("appid", cl.apiKey)
+	req.URL.RawQuery = q.Encode()
+
+	resp, err := cl.client.Do(req)
+	if err != nil {
+		return weatherserviceapi.CityType{}, errors.Wrap(err, "error getting coordinates")
+	}
+
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			log.Error().Err(err).Msg("failed to close response body")
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return CityType{}, errors.New("getCoordinates: non-200 response from API")
+		return weatherserviceapi.CityType{}, errors.New("getCoordinates: non-200 response from API")
 	}
 
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return CityType{}, fmt.Errorf("getCoordinates: read body error: %w", err)
+	var cities []weatherserviceapi.CityType
+	if err := json.NewDecoder(resp.Body).Decode(&cities); err != nil {
+		return weatherserviceapi.CityType{}, errors.Wrap(err, "getCoordinates: decode error")
 	}
 
-	var cities []CityType
-	if err := json.Unmarshal(data, &cities); err != nil {
-		log.Printf("getCoordinates: decode error: %v", err)
-		return CityType{}, fmt.Errorf("getCoordinates: decode error: %w", err)
-	}
 	if len(cities) == 0 {
-		log.Printf("getCoordinates: no results for city %s", cityName)
-		return CityType{}, fmt.Errorf("getCoordinates: no results for city %s", cityName)
-	}
-
-	if len(data) > 0 {
-		sample := string(data)
-		if len(sample) > 200 {
-			sample = sample[:200] + "..."
-		}
-		log.Printf("getCoordinates: response sample=%s", sample)
+		return weatherserviceapi.CityType{}, errors.New(fmt.Sprintf("getCoordinates: no results for city %s", cityName))
 	}
 
 	return cities[0], nil
 }
 
-func getWeather(city CityType) (weatherAPIResp, error) {
-	url := fmt.Sprintf("%s?lat=%f&lon=%f&appid=%s&units=metric", apiWeatherURL, city.Lat, city.Lon, apiKey)
-	log.Printf("getWeather: URL=%s", strings.Replace(url, apiKey, "***", 1))
+func getWeather(city weatherserviceapi.CityType) (weatherAPIResp, error) {
+	url := fmt.Sprintf("%s?lat=%f&lon=%f&appid=%s&units=metric", apiWeatherURL, city.Lat, city.Lon, cl.apiKey)
+	log.Printf("getWeather: URL=%s", strings.Replace(url, cl.apiKey, "***", 1))
 
 	resp, err := http.Get(url)
 	if err != nil {
@@ -141,9 +158,9 @@ func getWeather(city CityType) (weatherAPIResp, error) {
 	return weatherResp, nil
 }
 
-func getWeatherForecast(city CityType) ([]forecastAPIResp, error) {
-	url := fmt.Sprintf("https://pro.openweathermap.org/data/2.5/forecast/hourly?lat=%f&lon=%f&appid=%s&units=metric", city.Lat, city.Lon, apiKey)
-	log.Printf("getWeatherForecast: URL=%s", strings.Replace(url, apiKey, "***", 1))
+func getWeatherForecast(city weatherserviceapi.CityType) ([]forecastAPIResp, error) {
+	url := fmt.Sprintf("https://pro.openweathermap.org/data/2.5/forecast/hourly?lat=%f&lon=%f&appid=%s&units=metric", city.Lat, city.Lon, cl.apiKey)
+	log.Printf("getWeatherForecast: URL=%s", strings.Replace(url, cl.apiKey, "***", 1))
 
 	resp, err := http.Get(url)
 	if err != nil {

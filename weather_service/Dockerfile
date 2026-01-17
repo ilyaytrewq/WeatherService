@@ -1,27 +1,23 @@
 
 # Builder
-FROM golang:1.22 AS builder
+FROM golang:1.25.4 AS builder
 
-WORKDIR /src
+WORKDIR /app
 
 COPY go.mod go.sum ./
 RUN go mod download
 
-COPY . .
+COPY .. .
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -ldflags="-s -w" -o /app/main .
+RUN CGO_ENABLED=0 GOOS=linux go build -o weather_service ./cmd/weather_service/main.go
+
 
 # Runtime
 FROM alpine:3.18
 
-RUN apk add --no-cache ca-certificates
 
-WORKDIR /app
-
-COPY --from=builder /app/main /app/main
-
+COPY --from=builder /app ./
 
 EXPOSE 8080
 
-ENTRYPOINT ["/app/main"]
+ENTRYPOINT ["./weather_service"]
