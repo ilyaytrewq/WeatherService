@@ -41,7 +41,7 @@ func main() {
 		time.Sleep(2 * time.Second)
 	}
 	if conn == nil {
-		log.Fatalf("could not connect to rabbit after retries: %v", err)
+		log.Fatalf("could not connect to message_broker after retries: %v", err)
 	}
 	defer conn.Close()
 
