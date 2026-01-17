@@ -1,4 +1,4 @@
-package weatherservice
+package weatherserviceapi
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ilyaytrewq/WeatherServiceAPI/internal/pkg"
 	"github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -23,7 +24,7 @@ type UserData struct {
 
 var (
 	DB           *sql.DB
-	errUserExist = errors.New("user already exists")
+	ErrUserExist = errors.New("user already exists")
 )
 
 func InitPostgres() error {
@@ -66,7 +67,7 @@ func InitPostgres() error {
 	return nil
 }
 
-func createUser(r *http.Request) error {
+func CreateUser(r *http.Request) error {
 	var userData UserData
 	if err := json.NewDecoder(r.Body).Decode(&userData); err != nil {
 		log.Printf("createUser: decode error: %v", err)
@@ -76,7 +77,7 @@ func createUser(r *http.Request) error {
 	var existsEmail string
 	err := DB.QueryRow("SELECT email FROM users WHERE email=$1", userData.Email).Scan(&existsEmail)
 	if err == nil {
-		return errUserExist
+		return ErrUserExist
 	}
 	if err != sql.ErrNoRows {
 		log.Printf("createUser: select error: %v", err)
@@ -127,7 +128,7 @@ func createUser(r *http.Request) error {
 	return nil
 }
 
-func changeUserData(r *http.Request) error {
+func ChangeUserData(r *http.Request) error {
 	var req UserData
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		log.Printf("changeUserData: decode error: %v", err)
@@ -157,7 +158,7 @@ func changeUserData(r *http.Request) error {
 
 	addedCities, err := addCitiesToDB(req.Cities)
 	log.Printf("changeUserData: addedCities=%v", addedCities)
-	if ; err != nil {
+	if err != nil {
 		log.Printf("changeUserData: addCitiesToDB error: %v", err)
 		return fmt.Errorf("changeUserData: addCitiesToDB error: %w", err)
 	}
@@ -172,11 +173,13 @@ func changeUserData(r *http.Request) error {
 	return nil
 }
 
-func getUserData(r *http.Request) (UserData, error) {
-	var req UserData
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		log.Printf("getUserData: decode error: %v", err)
-		return UserData{}, fmt.Errorf("getUserData: decode error: %w", err)
+func GetUserData(r *http.Request) (UserData, error) {
+	req := struct {
+		Email    string
+		Password string
+	}{
+		Email:    r.URL.Query().Get("email"),
+		Password: r.URL.Query().Get("password"),
 	}
 	log.Printf("getUserData: request for %s", req.Email)
 
@@ -208,7 +211,7 @@ func getUserData(r *http.Request) (UserData, error) {
 	}, nil
 }
 
-func deleteUser(r *http.Request) error {
+func DeleteUser(r *http.Request) error {
 	var req UserData
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		log.Printf("deleteUser: decode error: %v", err)
@@ -259,7 +262,7 @@ func sendWeatherEmails() error {
 	}
 	defer rows.Close()
 
-	mapOfCityWeatherForecast := make(map[string][]forecastAPIResp)
+	mapOfCityWeatherForecast := make(map[string][]pkg.forecastAPIResp)
 
 	rows.Columns()
 
@@ -273,7 +276,7 @@ func sendWeatherEmails() error {
 
 		log.Printf("sendWeatherEmails: processing user %s with cities %v", email, cities)
 
-		var forecastParts [][]forecastAPIResp
+		var forecastParts [][]pkg.forecastAPIResp
 
 		for _, city := range cities {
 			if val, ok := mapOfCityWeatherForecast[city]; !ok {
@@ -282,7 +285,7 @@ func sendWeatherEmails() error {
 					log.Printf("sendWeatherEmails: city %s not found in mapOfCities", city)
 					continue
 				}
-				forecast, err := getWeatherForecast(cityData)
+				forecast, err := pkg.getWeatherForecast(cityData)
 				if err != nil {
 					log.Printf("sendWeatherEmails: getWeatherForecast error for city %s: %v", city, err)
 					continue
@@ -369,7 +372,7 @@ func publishWelcomeEmail(ctx context.Context, userEmail string) error {
 	return nil
 }
 
-func createEmailBody(forecastParts [][]forecastAPIResp, cities []string) (string, error) {
+func createEmailBody(forecastParts [][]pkg.forecastAPIResp, cities []string) (string, error) {
 	body := `<html>
         <body>
             <h1>Привет!</h1>

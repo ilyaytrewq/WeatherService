@@ -1,0 +1,8 @@
+services:
+  tg_bot_service:
+    build:
+      context: .
+    env_file:
+      - ../env_files/tg_bot_envs/weather_service.env
+      - ../env_files/tg_bot_envs/tg_bot.env
+      - ../env_files/tg_bot_envs/logger.env
