@@ -9,6 +9,8 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+
+	"github.com/ilyaytrewq/WeatherServiceAPI/internal/pkg/usecases"
 )
 
 var (
@@ -18,12 +20,29 @@ var (
 	emailQueue    = "email_queue"
 )
 
+type RabbitClient struct{}
+
+func NewRabbitClient() *RabbitClient {
+	return &RabbitClient{}
+}
+
 type EmailTask struct {
 	To      string                 `json:"to"`
 	Subject string                 `json:"subject"`
 	Body    string                 `json:"body"`
 	Type    string                 `json:"type,omitempty"`
 	Meta    map[string]interface{} `json:"meta,omitempty"`
+}
+
+func (c *RabbitClient) Publish(ctx context.Context, task usecases.EmailTask) error {
+	rabbitTask := EmailTask{
+		To:      task.To,
+		Subject: task.Subject,
+		Body:    task.Body,
+		Type:    task.Type,
+		Meta:    task.Meta,
+	}
+	return publishEmailTask(ctx, rabbitTask)
 }
 
 func InitRabbit() error {

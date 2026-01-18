@@ -68,7 +68,7 @@ HTTP_PORT=8080
 ## Быстрый запуск
 
 ```bash
-# (в каталоге с compose.yml)
+# (в каталоге с docker-compose.yml)
 docker compose up --build
 ```
 

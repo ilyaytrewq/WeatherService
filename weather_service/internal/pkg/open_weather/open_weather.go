@@ -4,57 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 
 	"github.com/ilyaytrewq/WeatherServiceAPI/internal/config"
-	"github.com/ilyaytrewq/WeatherServiceAPI/internal/weatherserviceapi"
+	"github.com/ilyaytrewq/WeatherServiceAPI/internal/domain"
 )
-
-const (
-	apiWeatherURL     = "https://pro.openweathermap.org/data/2.5/weather"
-	apiCoordinatesURL = "http://api.openweathermap.org/geo/1.0/direct"
-)
-
-type weatherAPIResp struct {
-	Dt   int64 `json:"dt"`
-	Main struct {
-		Temp      float32 `json:"temp"`
-		FeelsLike float32 `json:"feels_like"`
-		Pressure  int16   `json:"pressure"`
-	} `json:"main"`
-	Wind struct {
-		Speed float32 `json:"speed"`
-		Deg   int16   `json:"deg"`
-	} `json:"wind"`
-	City struct {
-		Name string `json:"name"`
-	}
-}
-
-type forecastAPIResp struct {
-	Dt   int64 `json:"dt"`
-	Main struct {
-		Temp      float32 `json:"temp"`
-		FeelsLike float32 `json:"feels_like"`
-		Pressure  int16   `json:"pressure"`
-	} `json:"main"`
-	Wind struct {
-		Speed float32 `json:"speed"`
-	} `json:"wind"`
-	Weather []struct {
-		Description string `json:"description"`
-	} `json:"weather"`
-}
 
 type listForecastAPIResp struct {
-	Cnt  int               `json:"cnt"`
-	List []forecastAPIResp `json:"list"`
+	Cnt  int                    `json:"cnt"`
+	List []domain.ForecastEntry `json:"list"`
 	City struct {
 		Name string `json:"name"`
 	}
@@ -64,6 +26,7 @@ type OpenWeatherClient struct {
 	apiKey            string
 	coordinatesApiURL string
 	weatherApiURL     string
+	forecastApiURL    string
 	client            *http.Client
 }
 
@@ -72,18 +35,19 @@ func NewOpenWeatherClient(config config.OpenWeatherConfig) *OpenWeatherClient {
 		apiKey:            config.ApiKey,
 		coordinatesApiURL: config.CoordinatesApiURL,
 		weatherApiURL:     config.WeatherApiURL,
+		forecastApiURL:    config.ForecastApiURL,
 		client: &http.Client{
 			Timeout: time.Second * 10,
 		},
 	}
 }
 
-func (cl *OpenWeatherClient) getCoordinates(ctx context.Context, cityName string) (weatherserviceapi.CityType, error) {
+func (cl *OpenWeatherClient) GetCoordinates(ctx context.Context, cityName string) (domain.City, error) {
 	reqUrl := cl.coordinatesApiURL
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqUrl, nil)
 	if err != nil {
-		return weatherserviceapi.CityType{}, errors.Wrap(err, "failed to create NewRequestWithContext")
+		return domain.City{}, errors.Wrap(err, "failed to create NewRequestWithContext")
 	}
 
 	q := req.URL.Query()
@@ -94,7 +58,7 @@ func (cl *OpenWeatherClient) getCoordinates(ctx context.Context, cityName string
 
 	resp, err := cl.client.Do(req)
 	if err != nil {
-		return weatherserviceapi.CityType{}, errors.Wrap(err, "error getting coordinates")
+		return domain.City{}, errors.Wrap(err, "error getting coordinates")
 	}
 
 	defer func() {
@@ -104,100 +68,105 @@ func (cl *OpenWeatherClient) getCoordinates(ctx context.Context, cityName string
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return weatherserviceapi.CityType{}, errors.New("getCoordinates: non-200 response from API")
+		return domain.City{}, errors.New("getCoordinates: non-200 response from API")
 	}
 
-	var cities []weatherserviceapi.CityType
+	var cities []domain.City
 	if err := json.NewDecoder(resp.Body).Decode(&cities); err != nil {
-		return weatherserviceapi.CityType{}, errors.Wrap(err, "getCoordinates: decode error")
+		return domain.City{}, errors.Wrap(err, "getCoordinates: decode error")
 	}
 
 	if len(cities) == 0 {
-		return weatherserviceapi.CityType{}, errors.New(fmt.Sprintf("getCoordinates: no results for city %s", cityName))
+		return domain.City{}, errors.New(fmt.Sprintf("getCoordinates: no results for city %s", cityName))
 	}
 
 	return cities[0], nil
 }
 
-func getWeather(city weatherserviceapi.CityType) (weatherAPIResp, error) {
-	url := fmt.Sprintf("%s?lat=%f&lon=%f&appid=%s&units=metric", apiWeatherURL, city.Lat, city.Lon, cl.apiKey)
-	log.Printf("getWeather: URL=%s", strings.Replace(url, cl.apiKey, "***", 1))
+func (cl *OpenWeatherClient) GetWeather(ctx context.Context, city domain.City) (domain.CurrentWeather, error) {
+	reqUrl := cl.weatherApiURL
 
-	resp, err := http.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqUrl, nil)
 	if err != nil {
-		log.Printf("getWeather: request error: %v", err)
-		return weatherAPIResp{}, fmt.Errorf("getWeather: request error: %w", err)
+		return domain.CurrentWeather{}, errors.Wrap(err, "failed to create NewRequestWithContext")
 	}
-	defer resp.Body.Close()
 
-	log.Printf("getWeather: status=%s", resp.Status)
+	q := req.URL.Query()
+	q.Add("lat", fmt.Sprintf("%f", city.Lat))
+	q.Add("lon", fmt.Sprintf("%f", city.Lon))
+	q.Add("appid", cl.apiKey)
+	q.Add("units", "metric")
+	req.URL.RawQuery = q.Encode()
+
+	resp, err := cl.client.Do(req)
+	if err != nil {
+		return domain.CurrentWeather{}, errors.Wrap(err, "error getting weather")
+	}
+
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			log.Error().Err(err).Msg("failed to close response body")
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return weatherAPIResp{}, errors.New("getWeather: non-200 response from API")
+		return domain.CurrentWeather{}, errors.New("getWeather: non-200 response from API")
 	}
 
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return weatherAPIResp{}, fmt.Errorf("getWeather: read body error: %w", err)
-	}
-
-	if len(data) > 0 {
-		sample := string(data)
-		if len(sample) > 200 {
-			sample = sample[:200] + "..."
-		}
-		log.Printf("getWeather: response sample=%s", sample)
-	}
-
-	var weatherResp weatherAPIResp
-	if err := json.Unmarshal(data, &weatherResp); err != nil {
-		log.Printf("getWeather: decode error: %v", err)
-		return weatherAPIResp{}, fmt.Errorf("getWeather: decode error: %w", err)
+	var weatherResp domain.CurrentWeather
+	if err := json.NewDecoder(resp.Body).Decode(&weatherResp); err != nil {
+		return domain.CurrentWeather{}, errors.Wrap(err, "getWeather: decode error")
 	}
 
 	return weatherResp, nil
 }
 
-func getWeatherForecast(city weatherserviceapi.CityType) ([]forecastAPIResp, error) {
-	url := fmt.Sprintf("https://pro.openweathermap.org/data/2.5/forecast/hourly?lat=%f&lon=%f&appid=%s&units=metric", city.Lat, city.Lon, cl.apiKey)
-	log.Printf("getWeatherForecast: URL=%s", strings.Replace(url, cl.apiKey, "***", 1))
+func (cl *OpenWeatherClient) GetWeatherForecast(ctx context.Context, city domain.City) ([]domain.ForecastEntry, error) {
+	reqUrl := cl.forecastApiURL
 
-	resp, err := http.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqUrl, nil)
 	if err != nil {
-		log.Printf("getWeatherForecast: request error: %v", err)
-		return []forecastAPIResp{}, fmt.Errorf("getWeatherForecast: request error: %w", err)
+		return []domain.ForecastEntry{}, errors.Wrap(err, "failed to create NewRequestWithContext")
 	}
-	defer resp.Body.Close()
 
-	log.Printf("getWeatherForecast: status=%s", resp.Status)
+	q := req.URL.Query()
+	q.Add("lat", fmt.Sprintf("%f", city.Lat))
+	q.Add("lon", fmt.Sprintf("%f", city.Lon))
+	q.Add("appid", cl.apiKey)
+	q.Add("units", "metric")
+	req.URL.RawQuery = q.Encode()
+
+	resp, err := cl.client.Do(req)
+	if err != nil {
+		return []domain.ForecastEntry{}, errors.Wrap(err, "error getting weather forecast")
+	}
+
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			log.Error().Err(err).Msg("failed to close response body")
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return []forecastAPIResp{}, errors.New("getWeatherForecast: non-200 response from API")
-	}
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return []forecastAPIResp{}, fmt.Errorf("getWeatherForecast: read body error: %w", err)
-	}
-
-	if len(data) > 0 {
-		sample := string(data)
-		if len(sample) > 200 {
-			sample = sample[:200] + "..."
-		}
-		log.Printf("getWeatherForecast: response sample=%s", sample)
+		return []domain.ForecastEntry{}, errors.New("getWeatherForecast: non-200 response from API")
 	}
 
 	var forecastResp listForecastAPIResp
-	if err := json.Unmarshal(data, &forecastResp); err != nil {
-		log.Printf("getWeatherForecast: decode error: %v", err)
-		return []forecastAPIResp{}, fmt.Errorf("getWeatherForecast: decode error: %w", err)
+	if err := json.NewDecoder(resp.Body).Decode(&forecastResp); err != nil {
+		return []domain.ForecastEntry{}, errors.Wrap(err, "getWeatherForecast: decode error")
 	}
 
 	if forecastResp.Cnt == 0 || len(forecastResp.List) == 0 {
-		return []forecastAPIResp{}, errors.New("getWeatherForecast: empty forecast data")
+		return []domain.ForecastEntry{}, errors.New("getWeatherForecast: empty forecast data")
 	}
 
-	// Return the first day's forecast as a sample
-	return forecastResp.List[0:24], nil
+	limit := 24
+	if len(forecastResp.List) < limit {
+		limit = len(forecastResp.List)
+	}
+	return forecastResp.List[:limit], nil
+}
+
+func (cl *OpenWeatherClient) GetForecast(ctx context.Context, city domain.City) ([]domain.ForecastEntry, error) {
+	return cl.GetWeatherForecast(ctx, city)
 }

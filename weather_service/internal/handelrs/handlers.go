@@ -65,7 +65,7 @@ func createUserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response, err := beatifulResponse("User created succsessfully")
+	response, err := beautifulResponse("User created succsessfully")
 	if err != nil {
 		log.Printf("Handler: %v", err)
 		http.Error(w, fmt.Sprintf("Marshall error: %v", err), http.StatusInternalServerError)
@@ -87,7 +87,7 @@ func changeUserDataHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response, err := beatifulResponse("User data updated succsessfully")
+	response, err := beautifulResponse("User data updated succsessfully")
 	if err != nil {
 		log.Printf("Handler: %v", err)
 		http.Error(w, fmt.Sprintf("Marshall error: %v", err), http.StatusInternalServerError)
@@ -119,7 +119,7 @@ func deleteUserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response, err := beatifulResponse("User deleted succsessfully")
+	response, err := beautifulResponse("User deleted succsessfully")
 	if err != nil {
 		log.Printf("Handler: %v", err)
 		http.Error(w, fmt.Sprintf("Marshall error: %v", err), http.StatusInternalServerError)
@@ -130,7 +130,7 @@ func deleteUserHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 }
 
-func beatifulResponse(s string) ([]byte, error) {
+func beautifulResponse(s string) ([]byte, error) {
 	response, err := json.MarshalIndent(map[string]string{"message": s}, "", "\t")
 	if err != nil {
 		return nil, fmt.Errorf("beatiful Response error: %v", err)

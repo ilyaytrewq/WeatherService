@@ -29,3 +29,7 @@ func main() {
 		fmt.Printf("Server failed to start: %v\n", err)
 	}
 }
+
+func run() error {
+	return nil
+}

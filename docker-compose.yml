@@ -4,7 +4,7 @@ services:
     volumes:
       - postgres:/var/lib/postgresql/data
     env_file:
-      - env_files/postgresql.env
+      - env_files/postgres.env
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -43,6 +43,7 @@ services:
   weather_service:
     build:
       context: ./weather_service
+
     ports:
       - '8080:8080'
     depends_on:
@@ -56,15 +57,16 @@ services:
       - env_files/weather_service.env
 
 
-  smtp_service:
-    build: ./smtp_service
-    env_file:
-      - env_files/smtp_service.env
-
-    depends_on:
-      rabbit:
-        condition: service_healthy
-
+#  delivery_service:
+#    build:
+#      context: ./delivery_service
+#    env_file:
+#      - env_files/delivery_service.env
+#
+#    depends_on:
+#      rabbit:
+#        condition: service_healthy
+#
 
 volumes:
   postgres:

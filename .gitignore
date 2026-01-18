@@ -1,2 +1,2 @@
-env_files
-.env
+/env_files
+.idea/

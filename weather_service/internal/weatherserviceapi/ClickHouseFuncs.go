@@ -10,19 +10,15 @@ import (
 	"time"
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
+
+	"github.com/ilyaytrewq/WeatherServiceAPI/internal/domain"
 )
 
 var (
 	ClickhouseConn clickhouse.Conn
-	mapOfCities    map[string]CityType = make(map[string]CityType)
+	mapOfCities    map[string]domain.City = make(map[string]domain.City)
 	mapMu          sync.RWMutex
 )
-
-type CityType struct {
-	Name string  `json:"name"`
-	Lat  float32 `json:"lat"`
-	Lon  float32 `json:"lon"`
-}
 
 func InitClickhouse() error {
 	host := os.Getenv("CLICKHOUSE_HOST")
@@ -108,20 +104,33 @@ func createTables() error {
 			continue
 		}
 
-		mapOfCities[city] = CityType{
+		mapMu.Lock()
+		mapOfCities[city] = domain.City{
 			Name: city,
 			Lat:  lat,
 			Lon:  lon,
 		}
+		mapMu.Unlock()
 	}
 
-	log.Printf("initClickHouse: loaded %d cities from DB", len(mapOfCities))
+	mapMu.RLock()
+	count := len(mapOfCities)
+	mapMu.RUnlock()
+	log.Printf("initClickHouse: loaded %d cities from DB", count)
 
 	return nil
 }
 
-func addCitiesToDB(cities []string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func addCitiesToDB(ctx context.Context, cities []string) ([]string, error) {
+	if ClickhouseConn == nil {
+		return nil, fmt.Errorf("addCitiesToDB: clickhouse connection not initialized")
+	}
+	weatherClient, err := getWeatherClient()
+	if err != nil {
+		return nil, fmt.Errorf("addCitiesToDB: weather client: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	batch, err := ClickhouseConn.PrepareBatch(ctx, "INSERT INTO cities (city, lat, lon)")
@@ -129,19 +138,23 @@ func addCitiesToDB(cities []string) ([]string, error) {
 		return nil, fmt.Errorf("addCitiesToDB: prepare batch: %w", err)
 	}
 
-	tmpMapOfCities := make(map[string]CityType)
+	tmpMapOfCities := make(map[string]domain.City)
 
 	addedCities := make([]string, 0)
 	for _, cityName := range cities {
-
-		city, err := pkg.getCoordinates(cityName)
-		if _, ok := mapOfCities[city.Name]; ok {
-			addedCities = append(addedCities, city.Name)
-			continue
-		}
+		city, err := weatherClient.GetCoordinates(ctx, cityName)
 		if err != nil {
 			return nil, fmt.Errorf("addCitiesToDB: get coordinates for city %s: %w", cityName, err)
 		}
+
+		mapMu.RLock()
+		_, ok := mapOfCities[city.Name]
+		mapMu.RUnlock()
+		if ok {
+			addedCities = append(addedCities, city.Name)
+			continue
+		}
+
 		tmpMapOfCities[city.Name] = city
 
 		if err := batch.Append(city.Name, city.Lat, city.Lon); err != nil {
@@ -154,7 +167,9 @@ func addCitiesToDB(cities []string) ([]string, error) {
 	}
 
 	for k, v := range tmpMapOfCities {
+		mapMu.Lock()
 		mapOfCities[k] = v
+		mapMu.Unlock()
 		addedCities = append(addedCities, k)
 	}
 	log.Printf("addCitiesToDB: added %d cities to DB and map", len(tmpMapOfCities))
@@ -162,8 +177,16 @@ func addCitiesToDB(cities []string) ([]string, error) {
 	return addedCities, nil
 }
 
-func insertWeatherData(cities map[string]CityType) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func insertWeatherData(ctx context.Context, cities map[string]domain.City) error {
+	if ClickhouseConn == nil {
+		return fmt.Errorf("insertWeatherResponses: clickhouse connection not initialized")
+	}
+	weatherClient, err := getWeatherClient()
+	if err != nil {
+		return fmt.Errorf("insertWeatherResponses: weather client: %w", err)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	batch, err := ClickhouseConn.PrepareBatch(ctx, "INSERT INTO weather_metrics (timestamp, city, temp, app_temp, pressure, wind_speed, wind_deg)")
@@ -172,7 +195,7 @@ func insertWeatherData(cities map[string]CityType) error {
 	}
 
 	for cityName, city := range cities {
-		weatherResp, err := pkg.getWeather(city)
+		weatherResp, err := weatherClient.GetWeather(ctx, city)
 		if err != nil {
 			return fmt.Errorf("insertWeatherResponses: get weather for city %s: %w", cityName, err)
 		}
@@ -207,11 +230,22 @@ func startPeriodicDataCollection(intervalSeconds int) {
 		defer ticker.Stop()
 
 		for range ticker.C {
-			if err := insertWeatherData(mapOfCities); err != nil {
+			if err := insertWeatherData(context.Background(), snapshotCities()); err != nil {
 				log.Printf("Periodic task error: %v", err)
 			} else {
 				log.Println("Periodic task: Weather data inserted successfully")
 			}
 		}
 	}()
+}
+
+func snapshotCities() map[string]domain.City {
+	mapMu.RLock()
+	defer mapMu.RUnlock()
+
+	cities := make(map[string]domain.City, len(mapOfCities))
+	for name, city := range mapOfCities {
+		cities[name] = city
+	}
+	return cities
 }
