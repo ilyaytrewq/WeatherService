@@ -1,26 +1,25 @@
 package main
 
 import (
-	"net/http"
 	"fmt"
+	"net/http"
 
-	weatherAPI "github.com/ilyaytrewq/WeatherServiceAPI/weather_service"
+	weatherAPI "github.com/ilyaytrewq/WeatherServiceAPI"
 )
 
 func main() {
-
 	if err := weatherAPI.InitClickhouse(); err != nil {
 		fmt.Printf("Failed to initialize ClickHouse: %v\n", err)
 		return
 	} else {
-		fmt.Printf("Connected to ClickHouse successfully: %v\n", weatherAPI.ClickhouseConn) 
+		fmt.Printf("Connected to ClickHouse successfully: %v\n", weatherAPI.ClickhouseConn)
 	}
 
 	if err := weatherAPI.InitPostgres(); err != nil {
 		fmt.Printf("Failed to initialize Postgres: %v\n", err)
 		return
 	} else {
-		fmt.Printf( "Connected to Postgres successfully: %v\n", weatherAPI.DB)
+		fmt.Printf("Connected to Postgres successfully: %v\n", weatherAPI.DB)
 	}
 
 	if err := weatherAPI.InitRabbit(); err != nil {
